@@ -1,0 +1,64 @@
+name: Build PRULSE APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Recuperer le projet
+        uses: actions/checkout@v4
+
+      - name: Trouver le code
+        run: |
+          Z=$(find . -maxdepth 2 -name "*.zip" | head -1)
+          if [ -n "$Z" ]; then
+            echo "Zip trouve : $Z (il est utilise a la place des autres fichiers)"
+            rm -rf app
+            unzip -oq "$Z" -d app
+            P=$(find app -name pubspec.yaml -not -path "*/android/*" | head -1)
+          else
+            P=$(find . -name pubspec.yaml -not -path "*/android/*" | head -1)
+          fi
+          if [ -z "$P" ]; then echo "ERREUR : aucun pubspec.yaml trouve"; exit 1; fi
+          echo "Code trouve dans : $(dirname "$P")"
+          ls "$(dirname "$P")"
+          echo "D=$(dirname "$P")" >> "$GITHUB_ENV"
+
+      - name: Installer Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Installer Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Creer le dossier android
+        working-directory: ${{ env.D }}
+        run: |
+          flutter create --platforms=android --org com.prulse --project-name prulse /tmp/scaffold
+          cp -r /tmp/scaffold/android ./android
+          python3 tool/patch_android.py
+
+      - name: Installer les dependances
+        working-directory: ${{ env.D }}
+        run: flutter pub get
+
+      - name: Compiler PRULSE en APK ARM64
+        working-directory: ${{ env.D }}
+        run: flutter build apk --release --target-platform android-arm64
+
+      - name: Recuperer le fichier APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: PRULSE-APK
+          path: ${{ env.D }}/build/app/outputs/flutter-apk/app-release.apk
